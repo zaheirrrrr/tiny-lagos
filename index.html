@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tiny Lagos: every Detty December event, on a pixel map</title>
+<meta name="description" content="A pixel-art map of Lagos with a flag on every venue hosting a public event between 15 December 2026 and 2 January 2027. Pick a night, search venues and see the cheapest ticket.">
+<meta property="og:title" content="Tiny Lagos">
+<meta property="og:description" content="Every Detty December event in Lagos, pinned on one small pixel map.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&family=Pixelify+Sans:wght@400;600&display=swap" rel="stylesheet">
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="data.js"></script>
+<style>
+:root{--ink:#1d1a16;--paper:#f7f0dc;--paper2:#efe4c4;--line:#1d1a16;--mute:#6b6152;--hi:#c2410c}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#5f9fae;font-family:"Pixelify Sans",ui-monospace,monospace;color:var(--ink)}
+#map{position:fixed;inset:0}
+#map canvas{image-rendering:pixelated;image-rendering:crisp-edges}
+.px{background:var(--paper);border:3px solid var(--line);box-shadow:5px 5px 0 rgba(29,26,22,.85)}
+/* title panel */
+#panel{position:fixed;top:16px;left:16px;width:min(380px,calc(100vw - 32px));padding:16px 16px 14px;z-index:5}
+#panel h1{font:700 30px/1 "Silkscreen",monospace;letter-spacing:1px;margin:0 0 6px}
+#panel .sub{font-size:15px;color:var(--mute);margin:0 0 12px}
+#help{position:absolute;top:14px;right:14px;width:34px;height:34px;font:700 18px "Silkscreen";background:var(--paper);border:3px solid var(--line);cursor:pointer}
+#help:hover,#help:focus-visible{background:var(--paper2)}
+.search{display:flex;align-items:center;gap:8px;border:3px solid var(--line);background:#fffaf0;padding:8px 10px}
+.search svg{flex:none}
+.search input{border:0;outline:0;background:transparent;font:16px "Pixelify Sans";width:100%;color:var(--ink)}
+.search input::placeholder{color:#a39882}
+#results{list-style:none;margin:8px 0 0;padding:0;max-height:300px;overflow:auto;display:none}
+#results li{padding:7px 8px;cursor:pointer;display:flex;justify-content:space-between;gap:10px;border-bottom:2px dashed #d9cdae;font-size:15px}
+#results li:last-child{border-bottom:0}
+#results li[aria-selected=true],#results li:hover{background:var(--paper2)}
+#results small{color:var(--mute);white-space:nowrap}
+.stats{display:flex;gap:14px;margin-top:12px;font-size:14px;color:var(--mute)}
+.stats b{font:700 16px "Silkscreen";color:var(--ink);display:block}
+/* day strip */
+#days{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);display:flex;gap:4px;padding:8px;z-index:5;max-width:calc(100vw - 24px);overflow-x:auto}
+#days button{flex:none;min-width:44px;padding:5px 6px 4px;border:2px solid var(--line);background:#fffaf0;font:13px/1.1 "Pixelify Sans";cursor:pointer;color:var(--ink);text-align:center}
+#days button b{display:block;font:700 13px "Silkscreen"}
+#days button .bar{display:block;height:4px;margin-top:3px;background:var(--ink)}
+#days button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+#days button[aria-pressed=true] .bar{background:var(--hi)}
+#days button.all{min-width:52px}
+/* key */
+#key{position:fixed;right:16px;top:16px;padding:10px 12px;z-index:5;font-size:14px}
+#key h2{font:700 13px "Silkscreen";margin:0 0 6px}
+#key #keyRows{display:block}#key #keyRows>div{display:flex;align-items:center;gap:7px;margin:3px 0;cursor:pointer;user-select:none}
+#key div.off{opacity:.35}
+#key i{width:13px;height:13px;border:2px solid var(--line);display:inline-block}
+/* pins */
+.pin{cursor:pointer;display:flex;flex-direction:column;align-items:center;width:max-content}
+.pin .flag{min-width:22px;height:22px;padding:0 4px;display:flex;align-items:center;justify-content:center;border:2px solid var(--line);font:700 12px "Silkscreen";color:#fff;text-shadow:1px 1px 0 var(--line);box-shadow:3px 3px 0 rgba(29,26,22,.7)}
+.pin .pole{width:4px;height:10px;background:var(--line);margin:0 auto}
+.pin.area .flag{border-style:dashed}
+.pin:hover .flag,.pin.sel .flag{transform:translateY(-3px);box-shadow:3px 6px 0 rgba(29,26,22,.7)}
+.pin.big .flag{height:28px;min-width:28px;font-size:14px}
+/* card */
+#card{position:fixed;right:16px;bottom:96px;width:min(380px,calc(100vw - 32px));max-height:min(60vh,520px);display:none;flex-direction:column;z-index:6}
+#card header{padding:12px 44px 10px 14px;border-bottom:3px solid var(--line)}
+#card h3{font:700 17px/1.15 "Silkscreen";margin:0 0 4px}
+#card .where{font-size:14px;color:var(--mute)}
+#card .close{position:absolute;top:8px;right:8px;width:30px;height:30px;border:2px solid var(--line);background:#fffaf0;font:700 14px "Silkscreen";cursor:pointer}
+#card ol{list-style:none;margin:0;padding:4px 0;overflow:auto}
+#card li{padding:9px 14px;border-bottom:2px dashed #d9cdae;display:grid;grid-template-columns:62px 1fr auto;gap:10px;align-items:baseline;font-size:15px}
+#card li:last-child{border-bottom:0}
+#card li .dt{font:700 12px "Silkscreen";color:var(--mute)}
+#card li a{color:var(--ink)}
+#card li .pr{font:700 13px "Silkscreen";white-space:nowrap}
+#card li .ty{display:inline-block;width:9px;height:9px;border:2px solid var(--line);margin-right:6px;vertical-align:0}
+#card .foot{padding:8px 14px;border-top:3px solid var(--line);font-size:13px;color:var(--mute)}
+/* help */
+#about{position:fixed;inset:0;background:rgba(29,26,22,.45);display:none;align-items:center;justify-content:center;z-index:9}
+#about .px{max-width:520px;margin:16px;padding:20px 22px;font-size:16px;line-height:1.45}
+#about h2{font:700 20px "Silkscreen";margin:0 0 10px}
+#about button{margin-top:8px;padding:8px 14px;border:3px solid var(--line);background:var(--ink);color:var(--paper);font:700 14px "Silkscreen";cursor:pointer}
+#attr{position:fixed;left:16px;bottom:18px;z-index:4;padding:4px 8px;font:12px "Silkscreen"}
+#attr a{color:var(--ink)}
+.maplibregl-ctrl-attrib{display:none}
+@media (max-width:760px){#key{display:none}#panel h1{font-size:24px}#card{bottom:88px}#attr{display:none}}
+</style>
+</head>
+<body>
+<div id="map" aria-label="Pixel map of Lagos with event pins"></div>
+
+<section id="panel" class="px">
+  <h1>TINY LAGOS</h1>
+  <p class="sub" id="sub">Every Detty December event we found, pinned</p>
+  <button id="help" aria-label="About this map">?</button>
+  <label class="search">
+    <svg width="18" height="18" viewBox="0 0 9 9" shape-rendering="crispEdges" aria-hidden="true"><path d="M1 0h4v1H1zM0 1h1v4H0zM5 1h1v4H5zM1 5h4v1H1zM6 6h1v1H6zM7 7h1v1H7zM8 8h1v1H8z" fill="#1d1a16"/></svg>
+    <input id="q" type="search" autocomplete="off" placeholder="Find Onikan, Lekki, Flytime…" aria-label="Search venues, districts and events" aria-controls="results">
+  </label>
+  <ul id="results" role="listbox"></ul>
+  <div class="stats"><span><b id="sEv">0</b>events</span><span><b id="sVen">0</b>venues</span><span><b id="sNo">0</b>no venue</span></div>
+</section>
+
+<section id="key" class="px" aria-label="Event types"><h2>WHAT'S ON</h2><div id="keyRows"></div></section>
+<nav id="days" class="px" aria-label="Pick a night"></nav>
+<section id="card" class="px" aria-live="polite"><button class="close" aria-label="Close">X</button><header><h3 id="cTitle"></h3><div class="where" id="cWhere"></div></header><ol id="cList"></ol><div class="foot" id="cFoot"></div></section>
+<div id="about" role="dialog" aria-modal="true" aria-labelledby="aboutH"><div class="px">
+  <h2 id="aboutH">WHAT IS THIS?</h2>
+  <p>Every public event we could find in Lagos between 15 December 2026 and 2 January 2027, on one small map. Each flag is a venue; the number is how many event nights it hosts in the nights you pick.</p>
+  <p>A dashed flag marks a district, not the door: the listing only named the area. Events whose listing hides the venue are counted under "no venue" and left off the map.</p>
+  <p>Download the data: <a href="data/detty-december-index-events.csv">every event night</a> (cheapest ticket, table and group pass in naira) and <a href="data/detty-december-index-tiers.csv">every ticket option</a>.</p>
+  <p>Data: ticketing platforms and published lists, recorded 8 to 12 December 2026. Locations from Tix Africa map pins and OpenStreetMap. Map tiles: OpenFreeMap, © OpenStreetMap contributors.</p>
+  <button id="aboutClose">OK</button>
+</div></div>
+<div id="attr" class="px">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a></div>
+
+<script>
+const TYPES=[["party","Party","#257de0"],["concert","Concert","#f47230"],["festival","Festival","#00b894"],["arts","Arts and stage","#f2a600"],["food","Food and markets","#ee7fac"],["learn","Learn and make","#008a17"],["other","Other","#6a4ce2"]];
+const TMAP={party:"party",concert:"concert",festival:"festival","theatre/comedy/film":"arts",culture:"arts","food/dining":"food","market/pop-up":"food","workshop/class":"learn",wellness:"learn",other:"other"};
+const COL=Object.fromEntries(TYPES.map(t=>[t[0],t[2]])),TLAB=Object.fromEntries(TYPES.map(t=>[t[0],t[1]]));
+const N=DATA.nights.map(n=>({...n,g:TMAP[n.ty]||"other"}));
+const DAYS=[...new Set(N.map(n=>n.d))].sort();
+const WD=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"],MO=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const dd=s=>{const d=new Date(s+"T12:00:00");return{wd:WD[d.getDay()],day:d.getDate(),mo:MO[d.getMonth()]}};
+const ng=p=>"₦"+p.toLocaleString("en-GB");
+const price=n=>n.st==="Free"?"Free":n.p!=null?ng(n.p):n.st==="Sold out, price hidden"?"Sold out":"Not stated";
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let day=null, hidden=new Set();
+
+/* ---------- pixel map style, drawn on OpenFreeMap vector tiles ---------- */
+const style={version:8,glyphs:"https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
+ sources:{omt:{type:"vector",url:"https://tiles.openfreemap.org/planet",attribution:"© OpenStreetMap contributors · OpenFreeMap"}},
+ layers:[
+  {id:"bg",type:"background",paint:{"background-color":"#e9dcb6"}},
+  {id:"landuse",type:"fill",source:"omt","source-layer":"landuse",paint:{"fill-color":["match",["get","class"],"residential","#e4d3a6","commercial","#e9c9a0","industrial","#d6c7a8","#e2d4ad"]}},
+  {id:"green",type:"fill",source:"omt","source-layer":"landcover",filter:["in",["get","class"],["literal",["grass","wood","farmland","wetland"]]],paint:{"fill-color":["match",["get","class"],"wood","#6f9e4f","wetland","#8db47a","#97bd68"]}},
+  {id:"sand",type:"fill",source:"omt","source-layer":"landcover",filter:["==",["get","class"],"sand"],paint:{"fill-color":"#f4dd9b"}},
+  {id:"park",type:"fill",source:"omt","source-layer":"park",paint:{"fill-color":"#84b45a"}},
+  {id:"water-edge",type:"line",source:"omt","source-layer":"water",paint:{"line-color":"#3e7d8c","line-width":["interpolate",["linear"],["zoom"],10,1,15,4]}},
+  {id:"water",type:"fill",source:"omt","source-layer":"water",paint:{"fill-color":"#5fa8b8"}},
+  {id:"river",type:"line",source:"omt","source-layer":"waterway",paint:{"line-color":"#5fa8b8","line-width":2}},
+  {id:"air",type:"fill",source:"omt","source-layer":"aeroway",paint:{"fill-color":"#cdbf9c"}},
+  {id:"road-case",type:"line",source:"omt","source-layer":"transportation",filter:["in",["get","class"],["literal",["motorway","trunk","primary","secondary","tertiary"]]],layout:{"line-cap":"square"},paint:{"line-color":"#6e5a3e","line-width":["interpolate",["linear"],["zoom"],10,1.5,14,7,17,18]}},
+  {id:"road-minor",type:"line",source:"omt","source-layer":"transportation",filter:["in",["get","class"],["literal",["minor","service"]]],minzoom:13,paint:{"line-color":"#fbf3de","line-width":["interpolate",["linear"],["zoom"],13,1,17,8]}},
+  {id:"road",type:"line",source:"omt","source-layer":"transportation",filter:["in",["get","class"],["literal",["motorway","trunk","primary","secondary","tertiary"]]],layout:{"line-cap":"square"},paint:{"line-color":["match",["get","class"],["motorway","trunk"],"#f0b84a","primary","#f6d27a","#fbf3de"],"line-width":["interpolate",["linear"],["zoom"],10,.8,14,5,17,14]}},
+  {id:"rail",type:"line",source:"omt","source-layer":"transportation",filter:["==",["get","class"],"rail"],paint:{"line-color":"#7b6a55","line-width":2,"line-dasharray":[2,2]}},
+  {id:"bridge-hint",type:"line",source:"omt","source-layer":"transportation",filter:["==",["get","brunnel"],"bridge"],paint:{"line-color":"#3f3427","line-width":["interpolate",["linear"],["zoom"],10,1,15,3],"line-gap-width":["interpolate",["linear"],["zoom"],10,1,14,5,17,14]}},
+  {id:"buildings",type:"fill-extrusion",source:"omt","source-layer":"building",minzoom:13,paint:{
+    "fill-extrusion-color":["interpolate",["linear"],["coalesce",["get","render_height"],6],3,"#d9a77b",12,"#e8d6bf",40,"#f3efe6",90,"#bcd2dc"],
+    "fill-extrusion-height":["coalesce",["get","render_height"],6],"fill-extrusion-base":["coalesce",["get","render_min_height"],0],"fill-extrusion-opacity":1}},
+  {id:"place",type:"symbol",source:"omt","source-layer":"place",filter:["in",["get","class"],["literal",["city","town","suburb","neighbourhood","village"]]],
+   layout:{"text-field":["upcase",["coalesce",["get","name:en"],["get","name"]]],"text-font":["Noto Sans Bold"],"text-size":["match",["get","class"],"city",16,"town",14,13],"text-letter-spacing":.08,"text-max-width":8},
+   paint:{"text-color":"#3f3427","text-halo-color":"#f7f0dc","text-halo-width":2}}
+ ]};
+
+const h=new URLSearchParams(location.hash.slice(1));
+const map=new maplibregl.Map({container:"map",style,
+  center:[+h.get("lng")||3.425,+h.get("lat")||6.47],zoom:+h.get("z")||11.4,pitch:+(h.get("pitch")??55),bearing:+(h.get("b")??-18),
+  pixelRatio:Math.max(.34,(window.devicePixelRatio||1)/3),maxPitch:70,attributionControl:false,
+  maxBounds:[[2.6,6.25],[4.5,6.85]]});
+map.on("moveend",()=>{const c=map.getCenter();history.replaceState(null,"","#lng="+c.lng.toFixed(4)+"&lat="+c.lat.toFixed(4)+"&z="+map.getZoom().toFixed(2)+"&pitch="+map.getPitch().toFixed(0)+"&b="+map.getBearing().toFixed(0))});
+
+/* ---------- venues and pins ---------- */
+let markers=[];
+function visible(){return N.filter(n=>(!day||n.d===day)&&!hidden.has(n.g))}
+function venues(list){
+  const m=new Map();
+  for(const n of list){if(n.lat==null)continue;const k=n.lat.toFixed(4)+","+n.lng.toFixed(4);
+    if(!m.has(k))m.set(k,{k,lat:n.lat,lng:n.lng,area:n.pr==="area",items:[],names:new Set()});
+    const v=m.get(k);v.items.push(n);v.names.add(n.v)}
+  return[...m.values()]}
+function topType(items){const c={};items.forEach(i=>c[i.g]=(c[i.g]||0)+1);return Object.entries(c).sort((a,b)=>b[1]-a[1])[0][0]}
+function render(){
+  markers.forEach(m=>m.remove());markers=[];
+  const list=visible(),vs=venues(list);
+  vs.forEach(v=>{
+    const el=document.createElement("div");el.className="pin"+(v.area?" area":"")+(v.items.length>=5?" big":"");
+    el.innerHTML=`<div class="flag" style="background:${COL[topType(v.items)]}">${v.items.length}</div><div class="pole"></div>`;
+    el.tabIndex=0;el.setAttribute("role","button");el.setAttribute("aria-label",`${[...v.names][0]}: ${v.items.length} event${v.items.length>1?"s":""}`);
+    const open=e=>{e.stopPropagation();showCard(v);document.querySelectorAll(".pin.sel").forEach(p=>p.classList.remove("sel"));el.classList.add("sel")};
+    el.addEventListener("click",open);el.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();open(e)}});
+    markers.push(new maplibregl.Marker({element:el,anchor:"bottom"}).setLngLat([v.lng,v.lat]).addTo(map));el.setAttribute("aria-label",`${[...v.names][0]}: ${v.items.length} event${v.items.length>1?"s":""}`);
+  });
+  document.getElementById("sEv").textContent=day?list.length:new Set(list.map(n=>n.s)).size;
+  document.getElementById("sVen").textContent=vs.length;
+  document.getElementById("sNo").textContent=list.filter(n=>n.lat==null).length;
+  document.getElementById("sub").textContent=day?`${dd(day).wd} ${dd(day).day} ${dd(day).mo}: ${list.length} events across Lagos`:"Every Detty December event we found, pinned";
+}
+function showCard(v){
+  const items=[...v.items].sort((a,b)=>a.d.localeCompare(b.d)||(a.t||"99").localeCompare(b.t||"99"));
+  const names=[...v.names];
+  document.getElementById("cTitle").textContent=names[0];
+  document.getElementById("cWhere").textContent=(v.area?"District pin, not the door · ":"")+`${items.length} event${items.length>1?"s":""}`+(day?"":" over the season");
+  document.getElementById("cList").innerHTML=items.map(n=>{const x=dd(n.d);return`<li><span class="dt">${x.wd} ${x.day}<br>${x.mo}</span><span><i class="ty" style="background:${COL[n.g]}" title="${TLAB[n.g]}"></i><a href="${esc(n.u)}" target="_blank" rel="noopener">${esc(n.n)}</a><br><small style="color:var(--mute)">${TLAB[n.g]}${n.t?" · "+n.t:""}${names.length>1?" · "+esc(n.v):""}${n.tb?"<br>Tables from "+ng(n.tb):""}${n.gp?"<br>Group passes from "+ng(n.gp):""}</small></span><span class="pr">${price(n)}</span></li>`}).join("");
+  document.getElementById("cFoot").textContent="Cheapest single ticket on sale, as listed 8 to 12 Dec 2026. Table and group-pass prices are shown on their own. Links go to the seller.";
+  document.getElementById("card").style.display="flex";
+}
+document.querySelector("#card .close").onclick=()=>{document.getElementById("card").style.display="none";document.querySelectorAll(".pin.sel").forEach(p=>p.classList.remove("sel"))};
+map.on("click",()=>document.querySelector("#card .close").click());
+
+/* ---------- day strip ---------- */
+const daysEl=document.getElementById("days");
+const perDay=Object.fromEntries(DAYS.map(d=>[d,N.filter(n=>n.d===d).length])),maxD=Math.max(...Object.values(perDay));
+daysEl.innerHTML=`<button class="all" aria-pressed="true" data-d=""><b>ALL</b>${new Set(N.map(n=>n.s)).size}<span class="bar"></span></button>`+
+  DAYS.map(d=>{const x=dd(d);return`<button aria-pressed="false" data-d="${d}" title="${x.wd} ${x.day} ${x.mo}: ${perDay[d]} events"><b>${x.day}</b>${x.wd}<span class="bar" style="width:${Math.max(12,perDay[d]/maxD*100)}%"></span></button>`}).join("");
+daysEl.onclick=e=>{const b=e.target.closest("button");if(!b)return;day=b.dataset.d||null;daysEl.querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",x===b));document.querySelector("#card .close").click();render()};
+
+/* ---------- key (click to hide a type) ---------- */
+document.getElementById("keyRows").innerHTML=TYPES.map(([k,l,c])=>`<div data-k="${k}" role="checkbox" aria-checked="true" tabindex="0"><i style="background:${c}"></i>${l} <span style="color:var(--mute)">${new Set(N.filter(n=>n.g===k).map(n=>n.s)).size}</span></div>`).join("");
+document.getElementById("keyRows").onclick=e=>{const r=e.target.closest("[data-k]");if(!r)return;const k=r.dataset.k;hidden.has(k)?hidden.delete(k):hidden.add(k);r.classList.toggle("off",hidden.has(k));r.setAttribute("aria-checked",!hidden.has(k));render()};
+
+/* ---------- search: venues, districts, events ---------- */
+const PLACES=[["Onikan",6.4436,3.4042],["Lagos Island",6.4549,3.3915],["Ikoyi",6.4520,3.4350],["Victoria Island",6.4281,3.4219],["Lekki Phase 1",6.4474,3.4723],["Lekki",6.4698,3.5852],["Ajah",6.4667,3.5833],["Oniru",6.4327,3.4436],["Ikate",6.4430,3.4930],["Ikeja",6.6018,3.3515],["Surulere",6.5010,3.3581],["Yaba",6.5095,3.3711],["Iganmu",6.4795,3.3661],["Gbagada",6.5543,3.3891],["Ilupeju",6.5530,3.3584],["Festac",6.4669,3.2838],["Apapa",6.4489,3.3590],["Tarkwa Bay",6.4007,3.3936],["Ilashe",6.4045,3.2485],["Badagry",6.4316,2.8876],["Epe",6.5841,3.9834],["Agege",6.6180,3.3209]];
+const qEl=document.getElementById("q"),res=document.getElementById("results");
+let hits=[],hi=-1;
+function search(s){
+  s=s.trim().toLowerCase();if(s.length<2){res.style.display="none";return}
+  const vs=venues(N);
+  const vh=vs.filter(v=>[...v.names].some(n=>n.toLowerCase().includes(s))).slice(0,6).map(v=>({label:[...v.names][0],meta:v.items.length+" events",go:()=>{map.flyTo({center:[v.lng,v.lat],zoom:15.5,pitch:58});showCard(v)}}));
+  const ph=PLACES.filter(p=>p[0].toLowerCase().includes(s)).slice(0,4).map(p=>({label:p[0],meta:"district",go:()=>map.flyTo({center:[p[2],p[1]],zoom:14,pitch:55})}));
+  const seen=new Set(),eh=N.filter(n=>n.n.toLowerCase().includes(s)&&!seen.has(n.s)&&seen.add(n.s)).slice(0,6).map(n=>({label:n.n,meta:n.lat==null?"no venue":dd(n.d).day+" "+dd(n.d).mo,go:()=>{if(n.lat==null)return;const v=vs.find(v=>v.items.some(i=>i.s===n.s));map.flyTo({center:[n.lng,n.lat],zoom:15.5,pitch:58});v&&showCard(v)}}));
+  hits=[...ph,...vh,...eh];hi=-1;
+  res.innerHTML=hits.length?hits.map((x,i)=>`<li role="option" data-i="${i}" aria-selected="false"><span>${esc(x.label)}</span><small>${esc(x.meta)}</small></li>`).join(""):`<li><span>Nothing called that yet</span></li>`;
+  res.style.display="block";
+}
+qEl.oninput=()=>search(qEl.value);
+qEl.onkeydown=e=>{const li=[...res.querySelectorAll("[data-i]")];
+  if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();hi=(hi+(e.key==="ArrowDown"?1:-1)+li.length)%li.length;li.forEach((l,i)=>l.setAttribute("aria-selected",i===hi))}
+  if(e.key==="Enter"&&hits.length){(hits[hi<0?0:hi]).go();res.style.display="none"}
+  if(e.key==="Escape"){res.style.display="none"}};
+res.onclick=e=>{const l=e.target.closest("[data-i]");if(l){hits[+l.dataset.i].go();res.style.display="none"}};
+
+/* ---------- help ---------- */
+const about=document.getElementById("about");
+document.getElementById("help").onclick=()=>about.style.display="flex";
+document.getElementById("aboutClose").onclick=()=>about.style.display="none";
+about.onclick=e=>{if(e.target===about)about.style.display="none"};
+addEventListener("keydown",e=>{if(e.key==="Escape"){about.style.display="none";document.querySelector("#card .close").click()}});
+
+map.on("load",render);
+</script>
+</body>
+</html>
